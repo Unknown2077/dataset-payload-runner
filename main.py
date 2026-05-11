@@ -34,28 +34,90 @@ def _load_config() -> tuple[str, str, str]:
     return base_url, account_uid, token
 
 
-def _list_payload_files(root: Path) -> list[Path]:
-    paths = sorted(root.glob("source/*.json"))
+def _list_subdirectories(source_dir: Path) -> list[Path]:
+    subdirs = [path for path in source_dir.rglob("*") if path.is_dir()]
+    return sorted(subdirs, key=lambda item: str(item.relative_to(source_dir)))
+
+
+def _prompt_scope(source_dir: Path) -> Path:
+    subdirs = _list_subdirectories(source_dir)
+    print("Scope options:")
+    print("  0) source/ (root only)")
+    for index, directory in enumerate(subdirs, start=1):
+        relative = directory.relative_to(source_dir)
+        print(f"  {index}) source/{relative}")
+    while True:
+        upper = len(subdirs)
+        raw = input(f"Choose scope [0-{upper}]: ").strip()
+        if not raw.isdigit():
+            print("Enter a non-negative integer.")
+            continue
+        choice = int(raw)
+        if choice == 0:
+            return source_dir
+        if 1 <= choice <= upper:
+            return subdirs[choice - 1]
+        print(f"Enter a number between 0 and {upper}.")
+
+
+def _list_payload_files(scope_dir: Path) -> list[Path]:
+    paths = sorted(scope_dir.glob("*.json"))
     if not paths:
         raise FileNotFoundError(
-            f"No JSON files found under {root / 'source'}. Add at least one *.json payload."
+            f"No JSON files found under {scope_dir}. Add at least one *.json payload."
         )
     return paths
 
 
-def _prompt_choice(paths: list[Path]) -> Path:
+def _parse_batch_indexes(raw: str, upper: int) -> list[int]:
+    cleaned = raw.strip().lower()
+    if cleaned == "all":
+        return list(range(1, upper + 1))
+    tokens = [token.strip() for token in cleaned.split(",") if token.strip()]
+    if not tokens:
+        raise ValueError("Input cannot be empty.")
+
+    indexes: set[int] = set()
+    for token in tokens:
+        if "-" in token:
+            bounds = token.split("-", maxsplit=1)
+            if len(bounds) != 2 or not bounds[0].isdigit() or not bounds[1].isdigit():
+                raise ValueError(f"Invalid range: {token}")
+            start = int(bounds[0])
+            end = int(bounds[1])
+            if start > end:
+                raise ValueError(f"Range start must be <= end: {token}")
+            if start < 1 or end > upper:
+                raise ValueError(f"Range out of bounds: {token}")
+            for value in range(start, end + 1):
+                indexes.add(value)
+            continue
+
+        if not token.isdigit():
+            raise ValueError(f"Invalid index: {token}")
+        value = int(token)
+        if value < 1 or value > upper:
+            raise ValueError(f"Index out of bounds: {token}")
+        indexes.add(value)
+
+    return sorted(indexes)
+
+
+def _prompt_batch_choices(paths: list[Path], root_dir: Path) -> list[Path]:
     print("Available payload files:")
     for index, path in enumerate(paths, start=1):
-        print(f"  {index}) {path}")
+        relative = path.relative_to(root_dir)
+        print(f"  {index}) {relative}")
+    print("Batch selection examples: all | 1,3,5 | 2-4 | 1,3-6")
+
     while True:
-        raw = input(f"Choose file [1-{len(paths)}]: ").strip()
-        if not raw.isdigit():
-            print("Enter a positive integer.")
+        raw = input(f"Choose files [1-{len(paths)} or all]: ").strip()
+        try:
+            indexes = _parse_batch_indexes(raw, len(paths))
+        except ValueError as exc:
+            print(f"Invalid input: {exc}")
             continue
-        choice = int(raw)
-        if 1 <= choice <= len(paths):
-            return paths[choice - 1]
-        print(f"Enter a number between 1 and {len(paths)}.")
+        return [paths[index - 1] for index in indexes]
 
 
 def _read_and_validate_payload(path: Path) -> dict[str, object]:
@@ -106,13 +168,21 @@ def _post_dataset(url: str, token: str, body: dict[str, object]) -> None:
 
 def main() -> None:
     root = Path(__file__).resolve().parent
+    source_dir = root / "source"
+    if not source_dir.is_dir():
+        raise FileNotFoundError(f"Missing source directory: {source_dir}")
+
     base_url, account_uid, token = _load_config()
-    paths = _list_payload_files(root)
-    chosen = _prompt_choice(paths)
-    payload = _read_and_validate_payload(chosen)
     url = _datasets_url(base_url, account_uid)
-    _post_dataset(url, token, payload)
-    print(f"Success: created dataset from {chosen.name}.")
+    scope_dir = _prompt_scope(source_dir)
+    paths = _list_payload_files(scope_dir)
+    chosen_paths = _prompt_batch_choices(paths, root)
+
+    for path in chosen_paths:
+        payload = _read_and_validate_payload(path)
+        _post_dataset(url, token, payload)
+        print(f"Success: created dataset from {path.name}.")
+    print(f"Done: {len(chosen_paths)} file(s) processed from {scope_dir}.")
 
 
 if __name__ == "__main__":

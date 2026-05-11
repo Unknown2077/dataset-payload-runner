@@ -1,6 +1,6 @@
 # Dataset payload runner
 
-Small Python CLI that reads API secrets from `.env`, lets you pick a JSON file under `source/`, validates `name` and `table_name`, and POSTs the object to `POST /api/v1/accounts/{ACCOUNT_UID}/datasets`.
+Small Python CLI that reads API secrets from `.env`, lets you choose a scope folder (`source/` root or a specific subfolder), select one or many JSON files, validates `name` and `table_name`, and POSTs each payload to `POST /api/v1/accounts/{ACCOUNT_UID}/datasets`.
 
 ## Setup
 
@@ -19,7 +19,11 @@ Edit `.env` with your `BASE_URL` (no trailing slash required), `ACCOUNT_UID`, an
 python main.py
 ```
 
-Choose a numbered file when prompted. On any HTTP error (including 409 conflicts / duplicates), the program exits with code 1 and prints status, URL, and response body.
+Flow:
+- Choose scope: `source/` root only, or one specific subfolder (`source/folder/...`).
+- Choose file(s): `all`, `1,3,5`, or ranges like `2-4`.
+
+On any HTTP error (including 409 conflicts / duplicates), the program exits with code 1 and prints status, URL, and response body.
 
 ## Payload JSON
 
