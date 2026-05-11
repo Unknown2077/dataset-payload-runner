@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 from pathlib import Path
 from typing import Final, cast
 
@@ -39,32 +40,39 @@ def _list_subdirectories(source_dir: Path) -> list[Path]:
     return sorted(subdirs, key=lambda item: str(item.relative_to(source_dir)))
 
 
-def _prompt_scope(source_dir: Path) -> Path:
+def _prompt_scope_directories(source_dir: Path) -> list[Path]:
     subdirs = _list_subdirectories(source_dir)
     print("Scope options:")
     print("  0) source/ (root only)")
     for index, directory in enumerate(subdirs, start=1):
         relative = directory.relative_to(source_dir)
         print(f"  {index}) source/{relative}")
+    all_option = len(subdirs) + 1
+    print(f"  {all_option}) source/** (all available folders)")
     while True:
-        upper = len(subdirs)
-        raw = input(f"Choose scope [0-{upper}]: ").strip()
+        raw = input(f"Choose scope [0-{all_option}]: ").strip()
         if not raw.isdigit():
             print("Enter a non-negative integer.")
             continue
         choice = int(raw)
         if choice == 0:
-            return source_dir
-        if 1 <= choice <= upper:
-            return subdirs[choice - 1]
-        print(f"Enter a number between 0 and {upper}.")
+            return [source_dir]
+        if 1 <= choice <= len(subdirs):
+            return [subdirs[choice - 1]]
+        if choice == all_option:
+            return [source_dir, *subdirs]
+        print(f"Enter a number between 0 and {all_option}.")
 
 
-def _list_payload_files(scope_dir: Path) -> list[Path]:
-    paths = sorted(scope_dir.glob("*.json"))
+def _list_payload_files(scope_dirs: list[Path]) -> list[Path]:
+    unique_paths: set[Path] = set()
+    for directory in scope_dirs:
+        for path in directory.glob("*.json"):
+            unique_paths.add(path)
+    paths = sorted(unique_paths)
     if not paths:
         raise FileNotFoundError(
-            f"No JSON files found under {scope_dir}. Add at least one *.json payload."
+            "No JSON files found in selected scope. Add at least one *.json payload."
         )
     return paths
 
@@ -120,6 +128,24 @@ def _prompt_batch_choices(paths: list[Path], root_dir: Path) -> list[Path]:
         return [paths[index - 1] for index in indexes]
 
 
+def _preview_selection(selected_paths: list[Path], root_dir: Path) -> None:
+    print("\nPreview files to run:")
+    for index, path in enumerate(selected_paths, start=1):
+        relative = path.relative_to(root_dir)
+        print(f"  {index}) {relative}")
+    print(f"Total selected: {len(selected_paths)}")
+
+
+def _confirm_run() -> None:
+    while True:
+        answer = input("Proceed with run? [y/n]: ").strip().lower()
+        if answer == "y":
+            return
+        if answer == "n":
+            raise RuntimeError("Run cancelled by user.")
+        print("Enter 'y' or 'n'.")
+
+
 def _read_and_validate_payload(path: Path) -> dict[str, object]:
     try:
         text = path.read_text(encoding="utf-8")
@@ -166,6 +192,29 @@ def _post_dataset(url: str, token: str, body: dict[str, object]) -> None:
     )
 
 
+def _relative_path(path: Path, root_dir: Path) -> str:
+    return path.relative_to(root_dir).as_posix()
+
+
+def _print_summary_success(relative_paths: list[str]) -> None:
+    count = len(relative_paths)
+    print(f"\nSummary: {count} success, 0 error")
+    for item in relative_paths:
+        print(f"  {item}")
+
+
+def _print_summary_failure(
+    successful: list[str], failed_relative: str, message: str
+) -> None:
+    print(f"\nSummary: {len(successful)} success, 1 error")
+    if successful:
+        print("Successful:")
+        for item in successful:
+            print(f"  {item}")
+    print(f"Failed: {failed_relative}")
+    print(f"Error: {message}")
+
+
 def main() -> None:
     root = Path(__file__).resolve().parent
     source_dir = root / "source"
@@ -174,15 +223,26 @@ def main() -> None:
 
     base_url, account_uid, token = _load_config()
     url = _datasets_url(base_url, account_uid)
-    scope_dir = _prompt_scope(source_dir)
-    paths = _list_payload_files(scope_dir)
+    scope_dirs = _prompt_scope_directories(source_dir)
+    paths = _list_payload_files(scope_dirs)
     chosen_paths = _prompt_batch_choices(paths, root)
+    _preview_selection(chosen_paths, root)
+    _confirm_run()
 
-    for path in chosen_paths:
-        payload = _read_and_validate_payload(path)
-        _post_dataset(url, token, payload)
-        print(f"Success: created dataset from {path.name}.")
-    print(f"Done: {len(chosen_paths)} file(s) processed from {scope_dir}.")
+    successful_relatives: list[str] = []
+    for index, path in enumerate(chosen_paths):
+        rel = _relative_path(path, root)
+        try:
+            payload = _read_and_validate_payload(path)
+            _post_dataset(url, token, payload)
+        except (ValueError, RuntimeError) as exc:
+            _print_summary_failure(successful_relatives, rel, str(exc))
+            sys.exit(1)
+        successful_relatives.append(rel)
+        print(f"Success: created dataset from {rel}.")
+        if index < len(chosen_paths) - 1:
+            time.sleep(1)
+    _print_summary_success(successful_relatives)
 
 
 if __name__ == "__main__":

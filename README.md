@@ -20,10 +20,14 @@ python main.py
 ```
 
 Flow:
-- Choose scope: `source/` root only, or one specific subfolder (`source/folder/...`).
+- Choose scope:
+  - `source/` root only, or
+  - one specific subfolder (`source/folder/...`), or
+  - `source/**` to include all available folders.
 - Choose file(s): `all`, `1,3,5`, or ranges like `2-4`.
+- Review preview list, then confirm run with `y`.
 
-On any HTTP error (including 409 conflicts / duplicates), the program exits with code 1 and prints status, URL, and response body.
+After confirmation, the runner POSTs each selected payload with **exactly 1 second** between consecutive POSTs (no pause after the final file). On success it prints a summary with counts and the list of files (paths relative to the project root). On the first validation or API error it stops immediately (fail-fast), prints a summary of successes so far plus the failed file and error message, and exits with code 1.
 
 ## Payload JSON
 
